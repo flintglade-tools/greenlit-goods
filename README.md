@@ -3,54 +3,79 @@
 [![CI](https://github.com/flintglade-tools/greenlit-goods/actions/workflows/ci.yml/badge.svg)](https://github.com/flintglade-tools/greenlit-goods/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/flintglade-tools/greenlit-goods)](https://github.com/flintglade-tools/greenlit-goods/releases/latest)
 
-Greenlit Goods is a local Rust CLI and library for auditing Google Merchant Center product feeds. It reads RSS/XML and delimited text, explains checkable feed problems, and can make a deliberately small set of deterministic repairs.
+Check a Google Merchant Center feed before you submit it. Greenlit Goods reads RSS/XML, CSV and TSV files locally. It flags problems by product and can write a corrected copy with a log of every edit.
 
-This release is an independent feed preflight tool. It is not affiliated with Google, does not call Google services, and cannot predict account-, landing-page-, image-, policy-, or crawl-dependent decisions.
+The [v0.2.0 release](https://github.com/flintglade-tools/greenlit-goods/releases/tag/v0.2.0) includes a command-line tool, a Rust library and a [GitHub Action](#github-action). Greenlit Goods is independent of Google. An offline check cannot predict Google's review of a product or account.
 
-## Release status
+## Try the sample feeds
 
-Version `0.1.1` is the current published CLI/library release. The `0.2.0` development line adds the same offline auditor as a GitHub Action; it becomes consumable from a stable tag after that release is published. JSON output is versioned with `schema_version: 1`; incompatible JSON changes require a schema-version change.
+From the repository root, build with Rust 1.96 or later. CI uses 1.96.1.
 
-The implementation was verified with Rust 1.96.1. The manifest requires Rust 1.96 or newer.
-
-## Build and use
-
-```console
+```sh
 cargo build --release --locked
-
-# Audit. Exit 0 means the audit ran successfully.
 target/release/greenlit audit samples/clean.xml
-target/release/greenlit audit feed.csv --json
-
-# Make strict mode a CI gate. Exit 1 means red products or incomplete input.
-target/release/greenlit audit feed.xml --strict
-
-# Apply conservative fixes to a new file. Existing files are never replaced.
-target/release/greenlit fix feed.xml --output feed.fixed.xml
 ```
 
-On Windows the binary is `target\release\greenlit.exe`.
+The clean feed has three green products. Try the broken sample next. The strict audit exits with code 1. Run the fix command separately and choose an unused output path.
 
-Prebuilt, checksum-paired Linux x86_64, macOS arm64/x86_64, and Windows x86_64 archives are available from [GitHub Releases](https://github.com/flintglade-tools/greenlit-goods/releases). Verify the adjacent `.sha256` file before running an archive; for example:
+```sh
+target/release/greenlit audit samples/broken.xml --strict
+target/release/greenlit fix samples/broken.xml --output feed.fixed.xml
+target/release/greenlit audit feed.fixed.xml --json
+```
+
+The sample has five safe edits. Some findings remain because the missing information has to come from you.
+
+On Windows, use `target\release\greenlit.exe`. [Prebuilt archives](https://github.com/flintglade-tools/greenlit-goods/releases) cover Linux x86_64, macOS arm64 and x86_64, and Windows x86_64. Download the matching `.sha256` file and check it before running the binary. For Linux, run this command beside the archive.
 
 ```console
 sha256sum -c greenlit-v0.2.0-linux-x86_64.tar.gz.sha256
 ```
 
-Useful options:
+## Audit your feed
 
-- `--country US` selects the two-letter target country used by conditional rules.
-- `--destination shopping-ads|free-listings` selects the Google surface.
-- `--assumed-monthly-sales N` controls the explicitly labeled revenue estimate.
-- `--format xml|csv` overrides format detection.
-- `--json` emits the full structured report or fix log.
-- `--no-color` disables ANSI styling.
+```sh
+target/release/greenlit audit feed.csv --json
+target/release/greenlit audit feed.xml --strict
+target/release/greenlit fix feed.xml --output feed.fixed.xml
+```
 
-Exit codes are stable for v0.1: `0` for a completed command, `1` for an audit `--strict` failure, and `2` for invalid arguments, unreadable input, unsafe rewrite, or another command error.
+| Exit | Meaning |
+| --- | --- |
+| `0` | The command completed. A non-strict audit can still report problems. |
+| `1` | A strict audit found red products or incomplete input. |
+| `2` | The command failed. Check arguments, file access and rewrite safety. |
+
+Use `--country US` and `--destination shopping-ads` or `--destination free-listings` to select conditional rules. Override format detection with `--format xml` or `--format csv`. Use `--no-color` for plain output or `--json` for the report or fix log. Incompatible JSON changes require a new `schema_version`. The current value is `1`.
+
+### Read the report
+
+Rules cover required fields, length and allowed values, price and currency syntax, GTIN checksums, identifier combinations, duplicate IDs, availability dates and selected apparel requirements.
+
+Each finding identifies its basis. See the [coverage matrix](docs/SPEC_SUPPORT.md) for the dated specification and exclusions.
+
+- `google_specification` links to the rule and records when it was checked.
+- `greenlit_heuristic` flags possible quality problems, including apparel keywords and placeholder images.
+- `feed_structure` describes the file itself.
+
+URL checks cover syntax only. The auditor never contacts Google or checks live pages, images, ownership, inventory, account status, policy enforcement or crawl results.
+
+**Greenlight Score** is Greenlit Goods' way to prioritise products. Incomplete feeds show `null` in JSON or `N/A` in text.
+
+**Revenue at risk** uses the product price times `--assumed-monthly-sales N`. Red products count at 100% and yellow at 30%. The report counts and excludes invalid or missing prices and keeps currencies separate. This estimate depends on the sales assumption.
+
+## What a fix can change
+
+`greenlit fix` trims known scalar fields, normalises recognised enum values and formats unambiguous amounts with a three-letter currency to two decimal places. It leaves prose, HTML and capitalisation alone and never fills in missing identifiers, brands, currencies, categories or apparel details.
+
+- **CSV and TSV** keep their delimiter, original header labels, column order and all represented columns. Duplicate headings stay separate.
+- **XML** rewrites require flat RSS with the Google namespace. The command refuses nested structures such as shipping and tax, unsupported channel metadata, comments, processing instructions, custom namespaces, Atom entries, element attributes and ambiguous repeated values. It also refuses malformed or truncated XML and uncertain encodings.
+
+Output goes through a temporary file in the destination directory. Existing files stay untouched.
 
 ## GitHub Action
 
-Releases containing the root `action.yml` (starting with `v0.2.0`) can audit a feed as a Linux CI gate. The action builds and runs the CLI at the selected action ref in an isolated Docker image. Building the image pulls the pinned base images and locked Rust dependencies; the auditor itself makes no network requests after launch and needs no secrets or write permissions.
+On a Linux runner, set `feed` to a path in your checkout. This example pins the action to the v0.2.0 release commit. The Docker build fetches pinned base images and locked Rust dependencies. The audit itself runs offline with no secrets or write permissions.
 
 ```yaml
 name: Product feed
@@ -65,15 +90,15 @@ jobs:
   audit-feed:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-      - uses: flintglade-tools/greenlit-goods@v0.2.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: flintglade-tools/greenlit-goods@3fd037c2df54b5ca8de352f1eec11bbf45e1f03b # v0.2.0
         with:
           feed: path/to/products.xml
           country: US
           destination: shopping-ads
 ```
-
-Inputs:
 
 | Input | Required | Default | Purpose |
 | --- | --- | --- | --- |
@@ -85,49 +110,23 @@ Inputs:
 | `strict` | no | `true` | Fail on red products or incomplete input |
 | `json` | no | `false` | Emit the schema-versioned JSON report |
 
-The action has no outputs, secrets, or environment-variable requirements. Set `strict: "false"` for report-only use. Use `format` only when detection is not suitable.
+Set `strict: "false"` to report findings without failing on red products or incomplete input. The action writes its report to the log and defines no outputs. It requires no environment variables.
 
-Docker actions run on Linux runners. macOS and Windows users can use the release archives or build the CLI locally. For supply-chain-sensitive workflows, pin the action to a reviewed full commit SHA instead of a movable tag.
+## Resource limits
 
-## What is checked
+| Input or output | Limit |
+| --- | --- |
+| Feed | 64 MiB and 250,000 products |
+| Field, including combined repeated XML values | 1,000,000 bytes |
+| XML | 64 levels and 256 attributes per element |
+| CSV input | 4,096 columns, 256 bytes per source header and 2,000,000 populated cells |
+| Corrected CSV | 16,000,000 rectangular cells and 128 MiB |
 
-The rules cover feed-local parts of the published product data specification, including core required fields, documented length and enum constraints, strict price/currency syntax, GTIN checksums, identifier combinations, duplicate IDs, availability-date logic, selected apparel requirements, and several clearly labeled listing-quality heuristics.
+Exceeding a limit stops the command before it publishes a corrected file.
 
-Every JSON finding declares its basis as `google_specification`, `greenlit_heuristic`, or `feed_structure`. Normative findings include the source URL and verification date. The detailed coverage matrix and known exclusions are in [docs/SPEC_SUPPORT.md](docs/SPEC_SUPPORT.md).
+## Development
 
-The Greenlight Score is a product-level prioritization metric created by Greenlit Goods, not a Google metric. Incomplete feeds receive `null`/`N/A`, never a deceptively precise score.
-
-## Revenue-at-risk estimate
-
-Revenue at risk is an estimate, not a forecast. It multiplies a valid affected product price by the stated monthly-sales assumption, weighting red products at 100% and yellow products at 30%. Invalid or missing prices are excluded and counted. Different currencies are reported separately and are never added together.
-
-## Conservative fix contract
-
-`greenlit fix` only:
-
-- trims leading/trailing whitespace on known scalar fields;
-- canonicalizes recognized enum variants;
-- canonicalizes an unambiguous amount plus three-letter currency to two decimal places.
-
-It does not invent identifiers, brands, currencies, categories, or apparel data. It does not rewrite prose, strip HTML, or change capitalization. Every change appears in the fix log.
-
-XML rewriting is intentionally narrower than XML auditing. The command refuses to rewrite if preserving the source cannot be proven within the supported flat RSS representation—for example nested product structures, unsupported channel metadata, comments or processing instructions, custom namespaces, Atom entries, element attributes, repeated ambiguous values, malformed/truncated XML, uncertain source decoding, or a missing Google namespace. Output is written through a same-directory temporary file and committed without clobbering an existing path.
-
-CSV/TSV output preserves the detected delimiter, source header labels/order, and all represented columns. Duplicate headers use disambiguated internal keys so their values are never silently merged, then retain their original labels on output.
-
-## Safety limits
-
-To bound local resource use, v0.1 rejects inputs over 64 MiB, more than 250,000 products, fields over 1,000,000 bytes, XML nesting deeper than 64 elements, or XML elements with more than 256 attributes.
-
-## Architecture
-
-- `engine/` is the I/O-free audit/fix library.
-- `cli/` owns file access, atomic no-clobber output, rendering, and exit codes.
-- `samples/` contains deterministic example feeds.
-
-## Verification
-
-Run the same gates as CI:
+[The engine](engine/) handles audits and fixes without I/O. [The CLI](cli/) handles files, reports and exit codes. [Sample feeds](samples/) exercise both paths.
 
 ```console
 cargo fmt --all -- --check
@@ -136,18 +135,6 @@ cargo test --workspace --locked
 cargo build --workspace --release --locked
 ```
 
-The test suite includes unit, adversarial parser, specification, rewrite-safety, typed-validation, round-trip, and real-binary CLI contract tests. CI runs these gates on Linux, macOS, and Windows and runs RustSec dependency auditing.
+CI runs these checks on Linux, macOS and Windows, audits dependencies with RustSec and tests the Docker action on Linux. Recheck the specification before a release.
 
-## Limitations
-
-- No network requests are made, so landing-page availability/content, image properties, account state, policy enforcement, inventory reconciliation, and Google API diagnostics are out of scope.
-- Nested shipping and tax structures can be audited only as unsupported structure in v0.1; they are never rewritten.
-- Apparel keyword inference and placeholder-image checks are heuristics, not assertions about Google enforcement.
-- URL checks are syntax checks, not reachability or ownership checks.
-- The supported specification is a dated snapshot. Re-verify it before each release.
-
-See [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md), and [docs/RELEASING.md](docs/RELEASING.md) for project operations.
-
-### Resource limits
-
-Feeds are limited to 64 MiB, 250,000 products, and 1,000,000 bytes per field (including combined repeated XML values). CSV accepts up to 4,096 columns, 256 bytes per source header label, and 2,000,000 populated input cells. Corrected CSV is limited to 16,000,000 rectangular cells and 128 MiB. Inputs that exceed these limits produce an explicit error before a corrected file is published; the original file is preserved.
+[Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Release process](docs/RELEASING.md)
